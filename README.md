@@ -1,20 +1,14 @@
-# ComfyUI Image Posterize (Native)
+# ComfyUI Image Posterize
 
-A Linux x86-64 build of the `ImagePosterize+` node from ComfyUI Essentials. It converts an image to black or white by comparing its mean channel value with a threshold. Workflows keep the original `ImagePosterize+` class ID, `image` and `threshold` inputs, and `IMAGE` output.
+An offline build of the `ImagePosterize+` node from ComfyUI Essentials. It converts an image to black or white by comparing its mean channel value with a threshold. Workflows use the original `ImagePosterize+` class ID, `image` and `threshold` inputs, and `IMAGE` output.
 
-Use this node with the compatible Allenflux ComfyUI runtime. The Registry ZIP carries the precompiled Rust library. Installation requires no additional Python packages or compiler. The node processes CPU image tensors. Install either this node or the full upstream Essentials pack in a given ComfyUI instance to avoid duplicate registrations for `ImagePosterize+`.
+Version 1.0.1 uses the PyTorch already available in the Allenflux ComfyUI process. The node processes CPU image tensors and checks available RAM before allocating the channel reduction or output. Install either this node or the full upstream Essentials pack in a given ComfyUI instance to avoid duplicate registrations for `ImagePosterize+`.
 
-## Build the library
+## Package the node
 
-Build on Linux x86-64. The release builder uses Rust 1.85.1 on Debian Bookworm and the release runs in an Ubuntu 24.04 image.
+Stage `__init__.py`, `pyproject.toml`, `comfy-nodes.json`, `LICENSE`, `README.md`, and `PACKAGING.md` at the archive root. Build with the Registry's `scripts/node_pack.py build`, then verify that exact archive with `scripts/verify_node_pack_runtime.py --require-manifest`. The runtime test in `tests/validate_runtime.py` compares output against upstream and checks memory rejection and recovery.
 
-```sh
-cargo test --locked --offline --manifest-path native/Cargo.toml
-cargo build --release --locked --offline --manifest-path native/Cargo.toml
-cp native/target/release/libposterize.so _posterize.so
-```
-
-When publishing a ZIP, stage `__init__.py`, `_posterize.so`, `pyproject.toml`, `comfy-nodes.json`, `LICENSE`, `README.md`, and `PACKAGING.md` at the archive root. Build with the Registry's `scripts/node_pack.py build`, then verify that exact archive with `scripts/verify_node_pack_runtime.py --require-manifest`. The runtime test in `tests/validate_runtime.py` compares output against upstream and checks memory rejection and recovery.
+The Registry's package ID is `comfyui-image-posterize-native`. The original 1.0.0 remains the Rust release for Linux x86-64.
 
 ## Upstream and license
 

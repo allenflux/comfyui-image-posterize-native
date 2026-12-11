@@ -17,15 +17,16 @@ from zipfile import ZipFile
 
 CLASS_ID = "ImagePosterize+"
 PACKAGE_ID = "comfyui-image-posterize-native"
-NATIVE_FILE = "_posterize.so"
 CGROUP = Path("/sys/fs/cgroup")
 
 
 def unpack(archive, destination, require_manifest):
     with ZipFile(archive) as source:
         names = set(source.namelist())
-        if not {"__init__.py", "pyproject.toml", NATIVE_FILE} <= names:
-            raise ValueError("The archive is missing the node entry point or native library")
+        if not {"__init__.py", "pyproject.toml"} <= names:
+            raise ValueError("The archive is missing the node entry point or metadata")
+        if any(PurePosixPath(name).suffix in {".so", ".dll", ".dylib", ".pyd"} for name in names):
+            raise ValueError("The host PyTorch release must not bundle a native library")
         if {"install.py", "requirements.txt", "prestartup_script.py"} & names:
             raise ValueError("The archive contains an install or pre-start entry point")
         if "comfy-nodes.json" in names:
@@ -59,20 +60,11 @@ def memory_events():
         return {}
 
 
-def assert_native_library(path):
-    # ELF64, little-endian, shared object, x86-64.
-    header = path.read_bytes()[:20]
-    assert header[:6] == b"\x7fELF\x02\x01" and header[16:20] == bytes((3, 0, 62, 0))
-    assert any(line.endswith(str(path)) for line in Path("/proc/self/maps").read_text().splitlines())
-
-
 def upstream(image, threshold):
     return (image.mean(dim=3, keepdim=True) > threshold).float().repeat(1, 1, 1, 3)
 
 
-def run_parity(node, module, torch, native_path):
-    assert module._posterize_native.cache_info().currsize == 0, "Library loaded during node registration"
-    assert str(native_path) not in Path("/proc/self/maps").read_text()
+def run_parity(node, torch):
     generator = torch.Generator().manual_seed(73487)
     smooth = torch.rand((2, 13, 19, 3), generator=generator)
     strided = smooth.transpose(1, 2)
@@ -92,25 +84,15 @@ def run_parity(node, module, torch, native_path):
     ).view(1, 1, -1, 1)
     run = node.execute
     thresholds = (0.0, 0.25, 0.5, 0.50011, 1.0, float("nan"))
-    with patch.object(module, "_posterize_native", wraps=module._posterize_native) as bridge:
-        for samples in (smooth, strided, edges, smooth[:, :, :, :1]):
+    for dtype in (torch.float32, torch.float16, torch.bfloat16, torch.float64):
+        for samples in (smooth.to(dtype), strided.to(dtype), edges.to(dtype), smooth[:, :, :, :1].to(dtype)):
             for threshold in thresholds:
                 (actual,) = run(samples, threshold)
                 assert actual.dtype == torch.float32 and actual.device.type == "cpu" and actual.is_contiguous()
-                assert torch.equal(actual, upstream(samples, threshold)), (samples.shape, threshold)
-        assert bridge.call_count == 4 * len(thresholds)
-        assert_native_library(native_path)
-        (result,) = run(smooth[:, :0], 0.5)
-        assert tuple(result.shape) == (2, 0, 19, 3) and bridge.call_count == 4 * len(thresholds)
-    print("PASS exact float32 parity, striding, threshold ties, NaN, and native *.so usage; empty image accepted", flush=True)
-
-    with patch.object(module, "_posterize_native", side_effect=AssertionError("Unsupported dtype reached C")):
-        for dtype in (torch.float16, torch.bfloat16, torch.float64):
-            for samples in (strided.to(dtype), edges.to(dtype)):
-                for threshold in thresholds:
-                    (actual,) = run(samples, threshold)
-                    assert torch.equal(actual, upstream(samples, threshold)), (dtype, threshold)
-    print("PASS exact float16, bfloat16 and float64 fallback parity", flush=True)
+                assert torch.equal(actual, upstream(samples, threshold)), (dtype, samples.shape, threshold)
+    (result,) = run(smooth[:, :0], 0.5)
+    assert tuple(result.shape) == (2, 0, 19, 3)
+    print("PASS host PyTorch parity for float32, float16, bfloat16 and float64 across striding, threshold ties, NaN and empty input", flush=True)
 
 
 def expect_ram_pressure(node, memory, image):
@@ -132,7 +114,7 @@ def run_budget(node, memory, torch):
 
     with (
         patch.object(torch.Tensor, "mean", side_effect=AssertionError("mean reached before RAM rejection")),
-        patch.object(torch, "empty", side_effect=AssertionError("output allocated before RAM rejection")),
+        patch.object(torch.Tensor, "repeat", side_effect=AssertionError("output allocated before RAM rejection")),
     ):
         with patch.object(memory.system_memory, "virtual_memory_available", return_value=limit - 1):
             expect_ram_pressure(node, memory, fixture)
@@ -240,7 +222,7 @@ def main():
             node_type = nodes.NODE_CLASS_MAPPINGS[CLASS_ID]
             module = sys.modules[node_type.__module__]
             assert Path(module.__file__).resolve() == package.resolve() / "__init__.py"
-            run_parity(node_type(), module, torch, package / NATIVE_FILE)
+            run_parity(node_type(), torch)
             run_budget(node_type(), memory_management, torch)
             run_workflow(
                 execution, server, loop, memory_management, Image, node_type,

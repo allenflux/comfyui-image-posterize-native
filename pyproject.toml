@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-image-posterize-native"
-version = "1.0.0"
-description = "Offline ImagePosterize+ for Linux x86-64, with a native Rust threshold and RGB expansion."
+version = "1.0.1"
+description = "Offline ImagePosterize+ using ComfyUI's PyTorch with a CPU memory guard."
 license = { file = "LICENSE" }
 dependencies = []
 
@@ -10,4 +10,4 @@ Repository = "https://github.com/allenflux/comfyui-image-posterize-native"
 
 [tool.comfy]
 PublisherId = "allenflux"
-DisplayName = "Image Posterize (Native)"
+DisplayName = "Image Posterize"
